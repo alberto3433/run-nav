@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0d1117">
+<title>Run Nav – spoken turn-by-turn for club routes</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--line:#30363d;--text:#f0f6fc;--dim:#9da7b3;--go:#3fb950;--warn:#f0883e;--bad:#f85149;--accent:#58a6ff}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{display:flex;flex-direction:column;min-height:100%}
+header{display:flex;gap:8px;padding:10px;align-items:center;background:var(--panel);border-bottom:1px solid var(--line)}
+select,button,label.btn{font:inherit;color:var(--text);background:#21262d;border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px}
+select{flex:1;min-width:0}
+button.primary{background:var(--go);border-color:var(--go);color:#04260d;font-weight:700}
+button.stop{background:var(--bad);border-color:var(--bad);color:#fff;font-weight:700}
+label.btn{display:inline-flex;align-items:center;cursor:pointer;white-space:nowrap}
+label.btn input{display:none}
+#cue{padding:14px 14px 10px;display:flex;gap:14px;align-items:center;border-bottom:1px solid var(--line)}
+#arrow{width:92px;height:92px;flex:none}
+#arrow svg{width:100%;height:100%;transition:transform .3s}
+#cueText{min-width:0;flex:1}
+#dist{font-size:44px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+#action{font-size:22px;font-weight:700;margin-top:4px}
+#street{font-size:18px;color:var(--dim);overflow-wrap:anywhere}
+#then{font-size:14px;color:var(--dim);margin-top:4px}
+#banner{display:none;padding:10px 14px;background:var(--warn);color:#1a0f00;font-weight:700}
+#stats{display:flex;justify-content:space-between;padding:8px 14px;color:var(--dim);font-size:14px;font-variant-numeric:tabular-nums;border-bottom:1px solid var(--line)}
+#bar{height:5px;background:#21262d}#bar i{display:block;height:100%;width:0;background:var(--go)}
+#controls{display:flex;gap:8px;padding:10px;flex-wrap:wrap}
+#controls button{flex:1}
+#map{flex:1;min-height:240px;background:#1c2128}
+details{border-top:1px solid var(--line);background:var(--panel)}
+summary{padding:12px 14px;cursor:pointer;font-weight:600}
+#turns{list-style:none;margin:0;padding:0 0 10px}
+#turns li{display:flex;gap:10px;padding:9px 14px;border-top:1px solid var(--line);align-items:center}
+#turns li.next{background:#1f2a1f}
+#turns .mi{width:52px;color:var(--dim);font-variant-numeric:tabular-nums;flex:none}
+#turns .t{flex:1;min-width:0}
+#turns button{min-height:36px;padding:4px 10px}
+#help{padding:0 14px 14px;color:var(--dim);font-size:14px}
+#help li{margin:6px 0}
+.leaflet-container{background:#1c2128}
+</style>
+</head>
+<body>
+<header>
+  <select id="routeSel" aria-label="Route"></select>
+  <label class="btn">+ GPX<input id="file" type="file" accept=".gpx,.kml,.xml,application/gpx+xml" multiple></label>
+</header>
+<div id="banner"></div>
+<div id="cue">
+  <div id="arrow"><svg viewBox="0 0 100 100"><path id="arrowPath" d="M50 8 L82 46 H62 V92 H38 V46 H18 Z" fill="#3fb950"/></svg></div>
+  <div id="cueText">
+    <div id="dist">–</div>
+    <div id="action">Load a GPX course to begin</div>
+    <div id="street"></div>
+    <div id="then"></div>
+  </div>
+</div>
+<div id="bar"><i></i></div>
+<div id="stats"><span id="sProg">0.00 / 0.00 mi</span><span id="sGps">GPS off</span></div>
+<div id="controls">
+  <button id="start" class="primary">Start</button>
+  <button id="demo">Demo</button>
+  <button id="repeat">Repeat cue</button>
+  <select id="cueSel" aria-label="How far before a turn to speak" style="flex:1">
+    <option value="9">Cue at 30 ft</option><option value="18">Cue at 60 ft</option><option value="30">Cue at 100 ft</option><option value="91">Cue at 300 ft</option>
+  </select>
+</div>
+<div id="map"></div>
+<details id="turnBox"><summary>Turn list (<span id="nTurns">0</span>)</summary><ul id="turns"></ul></details>
+<details><summary>How to use</summary>
+<ul id="help">
+<li><b>Get the course:</b> open the route on MapMyRun (logged in), choose Export → GPX, then tap <b>+ GPX</b> here. Routes are remembered on this phone.</li>
+<li><b>Start</b> at the run. Allow location. The screen stays on while navigating – a browser page cannot track or speak with the phone locked, so lower the brightness and keep it in an armband or hand.</li>
+<li>You'll hear each turn about 30 ft before it, and "continue straight" on long stretches. Phone GPS is often off by 15–30 ft, so if cues arrive late, raise the cue distance with the selector next to Repeat cue.</li>
+<li><b>Demo</b> plays the whole route quickly so you can check the cues at home.</li>
+<li>Turns are detected from the route's shape. In the turn list you can rename a street or delete a false turn.</li>
+<li>Street names come from OpenStreetMap and need a data connection the first time a route is loaded.</li>
+</ul></details>
+
+<script id="core">
+// ---------- geometry (no DOM) ----------
+const RAD=Math.PI/180, ER=6371000;
+function hav(a,b){const dLat=(b[0]-a[0])*RAD,dLon=(b[1]-a[1])*RAD,s=Math.sin(dLat/2)**2+Math.cos(a[0]*RAD)*Math.cos(b[0]*RAD)*Math.sin(dLon/2)**2;return 2*ER*Math.asin(Math.sqrt(s));}
+function angDiff(d){return ((d+540)%360)-180;}
+function buildRoute(raw){
+  const pts=[];for(const p of raw){const q=pts[pts.length-1];if(!q||hav(q,p)>0.5)pts.push([+p[0],+p[1]]);}
+  const lat0=pts[0][0],lon0=pts[0][1],kx=ER*RAD*Math.cos(lat0*RAD),ky=ER*RAD;
+  const xy=pts.map(p=>[(p[1]-lon0)*kx,(p[0]-lat0)*ky]);
+  const cum=[0];for(let i=1;i<xy.length;i++)cum.push(cum[i-1]+Math.hypot(xy[i][0]-xy[i-1][0],xy[i][1]-xy[i-1][1]));
+  return {pts,xy,cum,len:cum[cum.length-1],lat0,lon0,kx,ky};
+}
+function toXY(rt,lat,lon){return[(lon-rt.lon0)*rt.kx,(lat-rt.lat0)*rt.ky];}
+function toLL(rt,x,y){return[rt.lat0+y/rt.ky,rt.lon0+x/rt.kx];}
+function xyAt(rt,s){
+  s=Math.max(0,Math.min(rt.len,s));let lo=0,hi=rt.cum.length-1;
+  while(hi-lo>1){const m=(lo+hi)>>1;if(rt.cum[m]<=s)lo=m;else hi=m;}
+  const seg=rt.cum[hi]-rt.cum[lo]||1,t=(s-rt.cum[lo])/seg,a=rt.xy[lo],b=rt.xy[hi];
+  return[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+}
+function brg(a,b){return Math.atan2(b[0]-a[0],b[1]-a[1])/RAD;}
+function findTurns(rt){
+  const L=20,step=4,MIN=35,sm=[];
+  for(let s=L;s<=rt.len-L;s+=step){const a=xyAt(rt,s-L),p=xyAt(rt,s),b=xyAt(rt,s+L);sm.push({s,d:angDiff(brg(p,b)-brg(a,p))});}
+  const turns=[];let run=null;
+  const flush=()=>{if(run){const last=turns[turns.length-1];
+    if(last&&run.s-last.s<25){if(Math.abs(run.d)>Math.abs(last.d))turns[turns.length-1]=run;}else turns.push(run);run=null;};
+  for(const m of sm){if(Math.abs(m.d)>=MIN){if(!run||Math.abs(m.d)>Math.abs(run.d))run={s:m.s,d:m.d};}else flush();}
+  flush();
+  return turns.map(t=>({s:t.s,d:Math.round(t.d),name:''}));
+}
+function turnWord(d){const a=Math.abs(d),side=d>0?'right':'left';
+  if(a>=155)return'Turn around';if(a>=115)return'Sharp '+side;if(a>=55)return'Turn '+side;return'Bear '+side;}
+function locate(rt,x,y,sLo,sHi,heading,bias){
+  let best=null;
+  for(let i=1;i<rt.xy.length;i++){
+    if(rt.cum[i]<sLo||rt.cum[i-1]>sHi)continue;
+    const a=rt.xy[i-1],b=rt.xy[i],dx=b[0]-a[0],dy=b[1]-a[1],l2=dx*dx+dy*dy||1;
+    let t=((x-a[0])*dx+(y-a[1])*dy)/l2;t=Math.max(0,Math.min(1,t));
+    const px=a[0]+dx*t,py=a[1]+dy*t,dist=Math.hypot(x-px,y-py),s=rt.cum[i-1]+Math.sqrt(l2)*t;
+    let cost=dist;
+    if(heading!=null&&Math.abs(angDiff(brg(a,b)-heading))>110)cost+=40;
+    if(bias!=null)cost+=0.02*Math.abs(s-bias);
+    if(!best||cost<best.cost-1e-6)best={s,dist,cost};
+  }
+  return best;
+}
+function fmtDist(m){const ft=m*3.28084;if(ft<950)return Math.max(50,Math.round(ft/50)*50)+' ft';return(m/1609.344).toFixed(m<16093?1:0)+' mi';}
+function sayDist(m){const ft=m*3.28084;if(ft<950)return Math.max(50,Math.round(ft/50)*50)+' feet';
+  const mi=m/1609.344;if(mi<0.3)return'a quarter mile';if(mi<0.6)return'half a mile';if(mi<0.85)return'three quarters of a mile';
+  const r=Math.round(mi*10)/10;return r+(r===1?' mile':' miles');}
+function parseCourse(text){
+  const out=[];let m;
+  const re=/<(?:trkpt|rtept)\b[^>]*?>/g;
+  while((m=re.exec(text))){const la=/lat="([-\d.]+)"/.exec(m[0]),lo=/lon="([-\d.]+)"/.exec(m[0]);if(la&&lo)out.push([+la[1],+lo[1]]);}
+  if(!out.length){const c=/<coordinates>([\s\S]*?)<\/coordinates>/g;let best='';while((m=c.exec(text)))if(m[1].length>best.length)best=m[1];
+    for(const tok of best.trim().split(/\s+/)){const p=tok.split(',');if(p.length>=2&&isFinite(p[0])&&isFinite(p[1]))out.push([+p[1],+p[0]]);}}
+  const nm=/<name>(?:<!\[CDATA\[)?([^<\]]+)/.exec(text);
+  return{pts:out,name:nm?nm[1].trim():''};
+}
+</script>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+// ---------- app ----------
+const $=id=>document.getElementById(id);
+const KEY='runnav.routes.v1';
+let store={};try{store=JSON.parse(localStorage.getItem(KEY))||{};}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(store));}catch(e){}};
+let rt=null,turns=[],curId=null;
+let nav={on:false,demo:false,prog:0,started:false,said:{},offCount:0,last:null,heading:null,finished:false,lastCue:'',straightFor:-1};
+let cueM=9;try{cueM=+localStorage.getItem('runnav.cue')||9;}catch(e){}
+let watchId=null,wake=null,demoTimer=null;
+let map=null,lineLayer=null,doneLayer=null,turnLayer=null,meMarker=null;
+
+// --- speech ---
+function speak(text){
+  nav.lastCue=text;
+  if(!('speechSynthesis'in window))return;
+  try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.rate=1.05;u.lang='en-US';speechSynthesis.speak(u);}catch(e){}
+}
+function banner(msg){const b=$('banner');b.style.display=msg?'block':'none';b.textContent=msg||'';}
+
+// --- routes ---
+function refreshSel(){
+  const sel=$('routeSel');sel.innerHTML='';
+  const ids=Object.keys(store);
+  if(!ids.length){sel.innerHTML='<option>No routes yet – tap + GPX</option>';return;}
+  for(const id of ids){const o=document.createElement('option');o.value=id;o.textContent=store[id].name+' ('+(store[id].len/1609.344).toFixed(1)+' mi)';sel.appendChild(o);}
+  if(curId&&store[curId])sel.value=curId;
+}
+function loadRoute(id){
+  const r=store[id];if(!r)return;stopNav();
+  curId=id;rt=buildRoute(r.pts);
+  if(!r.turns){r.turns=findTurns(rt);save();}
+  turns=r.turns;turns.sort((a,b)=>a.s-b.s);
+  try{localStorage.setItem('runnav.last',id);}catch(e){}
+  drawMap();renderTurns();resetNav();updateUI();nameTurns(id);
+}
+$('routeSel').onchange=e=>loadRoute(e.target.value);
+$('file').onchange=async e=>{
+  let lastId=null;
+  for(const f of e.target.files){
+    const c=parseCourse(await f.text());
+    if(c.pts.length<2){banner('No track found in '+f.name);continue;}
+    const pts=[];for(const p of c.pts){const q=pts[pts.length-1];if(!q||hav(q,p)>3)pts.push([+p[0].toFixed(5),+p[1].toFixed(5)]);}
+    const last=c.pts[c.pts.length-1];pts.push([+last[0].toFixed(5),+last[1].toFixed(5)]);
+    const id='r'+Date.now()+Math.floor(Math.random()*1000);
+    store[id]={name:c.name||f.name.replace(/\.\w+$/,''),pts,len:buildRoute(pts).len};lastId=id;
+  }
+  e.target.value='';save();
+  if(lastId){banner('');curId=lastId;refreshSel();loadRoute(lastId);}
+};
+
+// --- street names ---
+let namingToken=0;
+async function nameTurns(id){
+  const token=++namingToken,r=store[id];
+  for(const t of r.turns){
+    if(token!==namingToken)return;
+    if(t.name||t.tried)continue;
+    const p=toLL(rt,...xyAt(rt,Math.min(rt.len,t.s+40)));
+    try{
+      const res=await fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&lat='+p[0]+'&lon='+p[1]);
+      const j=await res.json(),a=j.address||{};
+      t.name=a.road||a.pedestrian||a.footway||a.path||a.cycleway||'';t.tried=1;
+    }catch(e){return;}
+    save();if(token===namingToken){renderTurns();updateUI();}
+    await new Promise(z=>setTimeout(z,1100));
+  }
+}
+
+// --- map ---
+function drawMap(){
+  if(!window.L||!rt)return;
+  if(!map){map=L.map('map',{zoomControl:false,attributionControl:true});
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);}
+  [lineLayer,doneLayer,turnLayer,meMarker].forEach(l=>l&&map.removeLayer(l));
+  lineLayer=L.polyline(rt.pts,{color:'#58a6ff',weight:5,opacity:.9}).addTo(map);
+  doneLayer=L.polyline([],{color:'#3fb950',weight:6}).addTo(map);
+  turnLayer=L.layerGroup(turns.map(t=>L.circleMarker(toLL(rt,...xyAt(rt,t.s)),{radius:5,color:'#fff',weight:2,fillColor:'#f0883e',fillOpacity:1}))).addTo(map);
+  meMarker=L.circleMarker(rt.pts[0],{radius:9,color:'#fff',weight:3,fillColor:'#f85149',fillOpacity:1}).addTo(map);
+  map.fitBounds(lineLayer.getBounds(),{padding:[20,20]});
+  setTimeout(()=>map.invalidateSize(),200);
+}
+
+// --- turn list ---
+function renderTurns(){
+  $('nTurns').textContent=turns.length;const ul=$('turns');ul.innerHTML='';
+  turns.forEach((t,i)=>{
+    const li=document.createElement('li');li.dataset.i=i;
+    li.innerHTML='<span class="mi"></span><span class="t"></span><button data-a="ren">Name</button><button data-a="del">✕</button>';
+    li.children[0].textContent=(t.s/1609.344).toFixed(2);
+    li.children[1].textContent=turnWord(t.d)+(t.name?' · '+t.name:'');
+    ul.appendChild(li);
+  });
+}
+$('turns').onclick=e=>{
+  const b=e.target.closest('button');if(!b)return;const i=+b.closest('li').dataset.i,t=turns[i];
+  if(b.dataset.a==='ren'){const n=prompt('Street or landmark for this turn:',t.name||'');if(n===null)return;t.name=n.trim();t.tried=1;}
+  else{if(!confirm('Remove this turn from the cues?'))return;turns.splice(i,1);}
+  save();renderTurns();drawMap();updateUI();
+};
+
+// --- navigation ---
+function resetNav(){nav.prog=0;nav.started=false;nav.said={};nav.offCount=0;nav.last=null;nav.heading=null;nav.finished=false;nav.straightFor=-1;}
+function nextTurnIdx(){for(let i=0;i<turns.length;i++){const s=turns[i].s;if(s>nav.prog-3||(nav.on&&s>nav.prog-20&&(nav.said[i]||0)<2))return i;}return-1;}
+function phrase(t,withName){return turnWord(t.d).toLowerCase()+ (withName&&t.name&&Math.abs(t.d)<155?' onto '+t.name:'');}
+function onFix(lat,lon,acc){
+  if(!rt||!nav.on||nav.finished)return;
+  const[x,y]=toXY(rt,lat,lon);
+  if(nav.last){const d=Math.hypot(x-nav.last[0],y-nav.last[1]);if(d>8){nav.heading=brg(nav.last,[x,y]);nav.last=[x,y];}}else nav.last=[x,y];
+  let hit;
+  if(!nav.started){hit=locate(rt,x,y,0,rt.len,null,0);}
+  else{
+    hit=locate(rt,x,y,nav.prog-30,nav.prog+150,nav.heading,null);
+    if(!hit||hit.cost>35){const g=locate(rt,x,y,0,rt.len,nav.heading,nav.prog);if(g&&g.cost<(hit?hit.cost:1e9)-5&&g.dist<30)hit=g;}
+  }
+  $('sGps').textContent='GPS ±'+Math.round(acc*3.28084)+' ft';
+  if(meMarker)meMarker.setLatLng([lat,lon]);
+  if(map&&!nav.demo)map.setView([lat,lon],Math.max(map.getZoom(),16),{animate:true});
+  else if(map)map.panTo([lat,lon],{animate:false});
+  const limit=Math.max(45,acc*1.5);
+  if(!hit||hit.dist>limit){
+    nav.offCount++;
+    if(!nav.started){banner('You are '+fmtDist(hit?hit.dist:9999)+' from the course. Head to the route to begin.');
+      if(nav.offCount===1)speak('You are '+sayDist(hit?hit.dist:9999)+' from the course.');}
+    else{banner('Off course – '+fmtDist(hit?hit.dist:0)+' from the route');
+      if(nav.offCount===4||(nav.offCount>4&&nav.offCount%20===0))speak('You are off course.');}
+    return;
+  }
+  if(nav.offCount>=4&&nav.started)speak('Back on course.');
+  nav.offCount=0;banner('');
+  const jumped=nav.started&&Math.abs(hit.s-nav.prog)>120;
+  nav.prog=hit.s;
+  if(!nav.started||jumped){nav.started=true;turns.forEach((t,i)=>{if(t.s<nav.prog-3)nav.said[i]=2;});nav.straightFor=-1;}
+  announce();updateUI();
+}
+function announce(){
+  if(nav.prog>=rt.len-20){nav.finished=true;speak('You have reached the finish. Nice run.');updateUI();stopNav(true);return;}
+  const i=nextTurnIdx();
+  if(i<0){if(nav.straightFor!==-2){nav.straightFor=-2;const d=rt.len-nav.prog;if(d>120)speak('Continue straight for '+sayDist(d)+' to the finish.');}return;}
+  const t=turns[i],d=t.s-nav.prog,st=nav.said[i]||0,nx=turns[i+1];
+  const chain=nx&&nx.s-t.s<70?', then '+phrase(nx,true):'';
+  const pre=cueM>35,nearAt=pre?12:cueM;
+  if(d<=nearAt&&st<2){nav.said[i]=2;speak(phrase(t,true).replace(/^./,c=>c.toUpperCase())+chain+'.');}
+  else if(pre&&d<=cueM&&d>25&&st<1){nav.said[i]=1;speak('In '+sayDist(d)+', '+phrase(t,true)+chain+'.');}
+  else if(d>300&&st<1&&nav.straightFor!==i){nav.straightFor=i;speak('Continue straight for '+sayDist(d)+'.');}
+}
+function updateUI(){
+  if(!rt)return;
+  $('sProg').textContent=(nav.prog/1609.344).toFixed(2)+' / '+(rt.len/1609.344).toFixed(2)+' mi';
+  $('bar').firstElementChild.style.width=(100*nav.prog/rt.len).toFixed(1)+'%';
+  if(doneLayer&&nav.on){const done=[];for(let i=0;i<rt.cum.length&&rt.cum[i]<=nav.prog;i++)done.push(rt.pts[i]);doneLayer.setLatLngs(done);}
+  const i=nextTurnIdx(),svg=$('arrow').firstElementChild;
+  document.querySelectorAll('#turns li').forEach((li,k)=>li.classList.toggle('next',k===i));
+  if(nav.finished){$('dist').textContent='Done';$('action').textContent='Finish reached';$('street').textContent='';$('then').textContent='';svg.style.transform='';return;}
+  if(i<0){$('dist').textContent=fmtDist(rt.len-nav.prog);$('action').textContent='Straight to the finish';$('street').textContent='';$('then').textContent='';svg.style.transform='';return;}
+  const t=turns[i],d=Math.max(0,t.s-nav.prog),nx=turns[i+1];
+  $('dist').textContent=fmtDist(d);
+  $('action').textContent=d>300?'Go straight, then '+turnWord(t.d).toLowerCase():turnWord(t.d);
+  $('street').textContent=t.name||'';
+  $('then').textContent=nx?'Then '+turnWord(nx.d).toLowerCase()+ (nx.name?' · '+nx.name:'')+' after '+fmtDist(nx.s-t.s):'Then the finish';
+  svg.style.transform='rotate('+(d>300?0:Math.max(-160,Math.min(160,t.d)))+'deg)';
+  $('arrowPath').setAttribute('fill',d<=35?'#f0883e':'#3fb950');
+}
+async function keepAwake(){try{if('wakeLock'in navigator)wake=await navigator.wakeLock.request('screen');}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(nav.on&&document.visibilityState==='visible')keepAwake();});
+function startNav(demo){
+  if(!rt){banner('Load a GPX course first.');return;}
+  stopNav();resetNav();nav.on=true;nav.demo=!!demo;
+  $('start').textContent='Stop';$('start').className='stop';$('demo').disabled=true;
+  speak(demo?'Demo started.':'Navigation started. '+turns.length+' turns on this course.');
+  keepAwake();
+  if(demo){let s=0;demoTimer=setInterval(()=>{s+=7;const p=toLL(rt,...xyAt(rt,s));onFix(p[0],p[1],5);if(s>=rt.len)clearInterval(demoTimer);},350);return;}
+  if(!navigator.geolocation){banner('This browser has no location support.');return;}
+  $('sGps').textContent='Waiting for GPS…';
+  watchId=navigator.geolocation.watchPosition(
+    p=>{if(p.coords.accuracy>80){$('sGps').textContent='Weak GPS ±'+Math.round(p.coords.accuracy*3.28084)+' ft';return;}onFix(p.coords.latitude,p.coords.longitude,p.coords.accuracy);},
+    e=>{banner(e.code===1?'Location permission denied. Allow location for this site (the page must be served over https).':'GPS error: '+e.message);},
+    {enableHighAccuracy:true,maximumAge:1000,timeout:20000});
+}
+function stopNav(keepState){
+  if(watchId!=null){navigator.geolocation.clearWatch(watchId);watchId=null;}
+  if(demoTimer){clearInterval(demoTimer);demoTimer=null;}
+  if(wake){try{wake.release();}catch(e){}wake=null;}
+  nav.on=false;$('start').textContent='Start';$('start').className='primary';$('demo').disabled=false;
+  if(!keepState){banner('');$('sGps').textContent='GPS off';}
+}
+$('start').onclick=()=>nav.on?stopNav():startNav(false);
+$('demo').onclick=()=>startNav(true);
+$('repeat').onclick=()=>{
+  if(!rt)return;const i=nextTurnIdx();
+  if(i<0)speak('Continue straight for '+sayDist(rt.len-nav.prog)+' to the finish.');
+  else speak('In '+sayDist(Math.max(15,turns[i].s-nav.prog))+', '+phrase(turns[i],true)+'.');
+};
+
+// --- boot ---
+$('cueSel').value=String(cueM);$('cueSel').onchange=e=>{cueM=+e.target.value;try{localStorage.setItem('runnav.cue',cueM);}catch(x){}};
+refreshSel();
+let lastId=null;try{lastId=localStorage.getItem('runnav.last');}catch(e){}
+const first=store[lastId]?lastId:Object.keys(store)[0];
+if(first){curId=first;refreshSel();loadRoute(first);}
+if(location.protocol!== 'https:'&&location.hostname!== 'localhost')banner('Open this page from an https address – phones block GPS otherwise.');
+</script>
+</body>
+</html>
